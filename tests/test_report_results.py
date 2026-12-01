@@ -135,12 +135,36 @@ def test_coverage_is_omitted_when_not_measured(tmp_path: Path) -> None:
     assert "coverage" not in summarize(tmp_path, 0, "--coverage", str(tmp_path / "none.xml"))
 
 
+def _reject_constant(token: str) -> None:
+    raise ValueError(f"non-standard JSON token {token}")
+
+
 @pytest.mark.parametrize(
     "content",
-    ["<coverage/>", "<coverage line-rate='abc'/>", "not xml"],
-    ids=["missing-rate", "non-numeric-rate", "invalid-xml"],
+    [
+        "<coverage/>",
+        "<coverage line-rate='abc'/>",
+        "not xml",
+        "<coverage line-rate='nan'/>",
+        "<coverage line-rate='inf'/>",
+        "<coverage line-rate='-inf'/>",
+        "<coverage line-rate='-0.01'/>",
+        "<coverage line-rate='1.01'/>",
+    ],
+    ids=[
+        "missing-rate",
+        "non-numeric-rate",
+        "invalid-xml",
+        "nan-rate",
+        "inf-rate",
+        "negative-inf-rate",
+        "below-zero-rate",
+        "above-one-rate",
+    ],
 )
-def test_unusable_coverage_is_omitted_without_changing_status(tmp_path: Path, content: str) -> None:
+def test_unusable_coverage_is_omitted_without_changing_status(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str
+) -> None:
     junit(tmp_path, "pass")
     coverage = tmp_path / "coverage.xml"
     coverage.write_text(content)
@@ -148,7 +172,26 @@ def test_unusable_coverage_is_omitted_without_changing_status(tmp_path: Path, co
     summary = summarize(tmp_path, 0, "--coverage", str(coverage))
 
     assert summary["status"] == "PASS"
+    assert summary["exit_code"] == 0
+    assert summary["counts"]["passed"] == 1
     assert "coverage" not in summary
+    assert "coverage=" not in capsys.readouterr().out
+    json.loads((tmp_path / "summary.json").read_text(), parse_constant=_reject_constant)
+
+
+@pytest.mark.parametrize(
+    ("rate", "percent"),
+    [("0", 0.0), ("1", 100.0), ("0.97126", 97.13)],
+    ids=["zero", "one", "fraction"],
+)
+def test_coverage_rate_bounds_are_accepted(tmp_path: Path, rate: str, percent: float) -> None:
+    junit(tmp_path, "pass")
+    coverage = tmp_path / "coverage.xml"
+    coverage.write_text(f"<coverage line-rate='{rate}'/>")
+
+    summary = summarize(tmp_path, 0, "--coverage", str(coverage))
+
+    assert summary["coverage"] == {"line_percent": percent}
 
 
 def test_coverage_is_rounded_and_printed_to_two_decimals(

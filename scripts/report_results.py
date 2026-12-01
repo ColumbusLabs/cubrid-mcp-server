@@ -67,6 +67,7 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import math
 import os
 import platform
 import re
@@ -116,12 +117,21 @@ def parse_junit(path: Path) -> dict[str, int] | None:
 
 
 def parse_coverage(path: Path) -> float | None:
-    """Line coverage percent from a Cobertura ``coverage.xml``; None if unavailable."""
+    """Line coverage percent from a Cobertura ``coverage.xml``; None if unavailable.
+
+    Cobertura's ``line-rate`` is a fraction, so anything that is not a finite number
+    from 0 through 1 (``nan``, ``inf``, ``1.01``) is treated as unusable too.
+    """
     try:
-        rate = ET.parse(path).getroot().get("line-rate")
-        return None if rate is None else round(float(rate) * 100, 2)
+        raw = ET.parse(path).getroot().get("line-rate")
+        if raw is None:
+            return None
+        rate = float(raw)
     except (OSError, ET.ParseError, ValueError):
         return None
+    if not math.isfinite(rate) or not 0 <= rate <= 1:
+        return None
+    return round(rate * 100, 2)
 
 
 def decide(counts: dict[str, int] | None, exit_code: int) -> str:
